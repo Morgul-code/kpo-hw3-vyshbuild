@@ -26,6 +26,11 @@ Thumbs.db
 /logs/
 /reports/
 
+# Локальные файлы БД H2
+*.mv.db
+*.trace.db
+*.lock.db
+
 # Временные файлы
 *.tmp
 *.swp
