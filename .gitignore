@@ -1,0 +1,32 @@
+# Gradle и результаты сборки
+.gradle/
+**/build/
+out/
+*.class
+*.log
+
+# Локальные настройки IDE и ОС
+.idea/
+*.iml
+.vscode/
+.DS_Store
+._*
+Thumbs.db
+
+# Локальные секреты и настройки окружения
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+
+# Данные запущенных сервисов (не тестовые примеры в examples/)
+/data/
+/storage/
+/logs/
+/reports/
+
+# Временные файлы
+*.tmp
+*.swp
+*~
