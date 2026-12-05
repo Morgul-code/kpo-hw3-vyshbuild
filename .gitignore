@@ -22,6 +22,7 @@ Thumbs.db
 
 # Данные запущенных сервисов (не тестовые примеры в examples/)
 /data/
+/gateway/data/
 /file-storing-service/data/
 /storage/
 /logs/
