@@ -33,7 +33,7 @@ public class ArtifactEntity {
     }
 
     public ArtifactEntity(String originalFilename, String contentType, long size, Instant storedAt) {
-        this.originalFilename = requireText(originalFilename, "originalFilename");
+        this.originalFilename = new ArtifactFilename(originalFilename).value();
         this.contentType = requireText(contentType, "contentType");
         if (size < 0) {
             throw new IllegalArgumentException("size must not be negative");
