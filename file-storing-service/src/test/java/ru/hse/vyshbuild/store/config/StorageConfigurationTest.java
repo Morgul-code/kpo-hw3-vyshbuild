@@ -1,5 +1,6 @@
 package ru.hse.vyshbuild.store.config;
 
+import jakarta.servlet.MultipartConfigElement;
 import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,10 @@ class StorageConfigurationTest {
                     var properties = context.getBean(StorageProperties.class);
                     assertThat(properties.root().normalize()).isEqualTo(Path.of("data/test-artifacts"));
                     assertThat(properties.maxFileSize().toBytes()).isEqualTo(16 * 1024);
+                    var multipart = context.getBean(MultipartConfigElement.class);
+                    assertThat(multipart.getMaxFileSize()).isEqualTo(16 * 1024);
+                    assertThat(multipart.getMaxRequestSize()).isEqualTo(16 * 1024 + 1024 * 1024);
+                    assertThat(multipart.getFileSizeThreshold()).isZero();
                 });
     }
 
