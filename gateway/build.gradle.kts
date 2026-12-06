@@ -59,4 +59,8 @@ tasks.test {
     inputs.dir(rootProject.layout.projectDirectory.dir("postman"))
     systemProperty("postman.directory", rootProject.layout.projectDirectory.dir("postman").asFile.absolutePath)
     systemProperty("postman.fixtures", postmanFixtures.get().asFile.absolutePath)
+    systemProperty("deployment.directory", rootProject.layout.projectDirectory.asFile.absolutePath)
+    inputs.files(rootProject.file("compose.yaml"), rootProject.file(".dockerignore"),
+        rootProject.file("gateway/Dockerfile"), rootProject.file("file-storing-service/Dockerfile"),
+        rootProject.file("file-analysis-service/Dockerfile"))
 }

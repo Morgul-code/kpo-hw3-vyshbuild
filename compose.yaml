@@ -1,0 +1,90 @@
+name: vyshbuild
+
+x-runtime: &runtime
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=128m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 512m
+  pids_limit: 256
+  stop_grace_period: 30s
+  networks:
+    - backend
+
+x-java-environment: &java-environment
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError"
+
+services:
+  store:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: file-storing-service/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8081"
+      STORAGE_DB_PATH: /data/metadata
+      STORAGE_DB_PASSWORD: "${STORAGE_DB_PASSWORD:-}"
+      STORAGE_ROOT: /data/artifacts
+      STORAGE_MAX_FILE_SIZE: "${MAX_UPLOAD_SIZE:-10MB}"
+    ports:
+      - "127.0.0.1:${STORE_PORT:-8081}:8081"
+    volumes:
+      - store-data:/data
+
+  analyze:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: file-analysis-service/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8082"
+      ANALYSIS_DB_PATH: /data/reports
+      ANALYSIS_DB_PASSWORD: "${ANALYSIS_DB_PASSWORD:-}"
+      ARCHIVE_TEMP_DIRECTORY: /tmp/vyshbuild/archives
+      ARCHIVE_MAX_SIZE: "${MAX_UPLOAD_SIZE:-10MB}"
+      STORE_BASE_URL: http://store:8081
+    ports:
+      - "127.0.0.1:${ANALYSIS_PORT:-8082}:8082"
+    volumes:
+      - analyze-data:/data
+    depends_on:
+      store:
+        condition: service_healthy
+
+  gateway:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8080"
+      GATEWAY_DB_PATH: /data/submissions
+      GATEWAY_DB_PASSWORD: "${GATEWAY_DB_PASSWORD:-}"
+      STORE_BASE_URL: http://store:8081
+      ANALYSIS_BASE_URL: http://analyze:8082
+      GATEWAY_MAX_UPLOAD_SIZE: "${MAX_UPLOAD_SIZE:-10MB}"
+      GATEWAY_MAX_DOWNLOAD_SIZE: "${MAX_UPLOAD_SIZE:-10MB}"
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - gateway-data:/data
+    depends_on:
+      store:
+        condition: service_healthy
+      analyze:
+        condition: service_healthy
+
+volumes:
+  store-data:
+  analyze-data:
+  gateway-data:
+
+networks:
+  backend:
