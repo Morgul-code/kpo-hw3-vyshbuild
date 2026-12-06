@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>ВышBuild — проверка сдач</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+    <link rel="stylesheet" href="/assets/app.css">
+    <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">К содержимому</a>
+<header class="topbar">
+    <a class="brand" href="/">Выш<span>Build</span></a>
+    <span class="topbar-note">Учебный CI · Java / ZIP</span>
+</header>
+<main id="main">
+    <section class="intro">
+        <p class="eyebrow">Если зелёное — можно спать</p>
+        <h1>Проверка сдач</h1>
+        <p>Загрузите проект, посмотрите проверки и сводку по заданию.</p>
+        <p class="disclaimer">Проверяется только структура проекта. Код и сборочные скрипты не исполняются;
+            зелёный отчёт не гарантирует настоящую сборку.</p>
+    </section>
+
+    <noscript><p class="notice notice-error">Для работы интерфейса нужен JavaScript. JSON API доступен независимо от страницы.</p></noscript>
+    <p id="progress" class="progress" role="status" hidden></p>
+    <section id="notice" class="notice" role="alert" tabindex="-1" hidden>
+        <p id="notice-message"></p>
+        <ul id="notice-violations" hidden></ul>
+        <button id="notice-open" class="button secondary" type="button" hidden>Открыть зарегистрированную сдачу</button>
+    </section>
+
+    <div class="forms-grid">
+        <section class="panel" aria-labelledby="upload-title">
+            <p class="eyebrow">01 / Новая попытка</p>
+            <h2 id="upload-title">Отправить работу</h2>
+            <form id="upload-form">
+                <div class="form-pair">
+                    <label>Студент
+                        <input id="student-id" name="studentId" maxlength="128" required autocomplete="off" placeholder="student-1">
+                    </label>
+                    <label>Задание
+                        <input id="upload-assignment" name="assignmentId" maxlength="128" required autocomplete="off" placeholder="ДЗ-3">
+                    </label>
+                </div>
+                <label>ZIP-архив проекта
+                    <input id="archive" name="file" type="file" accept=".zip,application/zip" required>
+                </label>
+                <p class="help">Каждая загрузка создаёт новую попытку. Для сохранённого файла используйте повтор анализа в карточке сдачи.</p>
+                <button class="button primary" type="submit">Отправить на проверку</button>
+            </form>
+        </section>
+
+        <section class="panel" aria-labelledby="search-title">
+            <p class="eyebrow">02 / Результаты</p>
+            <h2 id="search-title">Найти сдачи</h2>
+            <form id="assignment-form">
+                <label>Сводка по заданию
+                    <input id="assignment-id" name="assignmentId" maxlength="128" required autocomplete="off" placeholder="ДЗ-3">
+                </label>
+                <button class="button primary" type="submit">Показать сдачи</button>
+            </form>
+            <div class="divider"></div>
+            <form id="lookup-form">
+                <label>Открыть по UUID сдачи
+                    <input id="submission-id" name="submissionId" required autocomplete="off" spellcheck="false"
+                           pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                           placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+                </label>
+                <button class="button secondary" type="submit">Открыть карточку</button>
+            </form>
+        </section>
+    </div>
+
+    <section id="assignment-panel" class="panel results-panel" aria-labelledby="assignment-title" hidden>
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Все попытки, не только последние</p>
+                <h2 id="assignment-title" tabindex="-1"></h2>
+            </div>
+            <label class="filter-label">Показать
+                <select id="status-filter">
+                    <option value="ALL">Все сдачи</option>
+                    <option value="PASSED">Успешные проверки</option>
+                    <option value="FAILED">Не прошли проверки</option>
+                    <option value="PENDING">Ожидают / проверяются</option>
+                    <option value="ERROR">Технические ошибки</option>
+                </select>
+            </label>
+        </div>
+        <div id="summary" class="summary-grid"></div>
+        <p class="help">Счётчики относятся ко всем попыткам задания; фильтр меняет только таблицу.
+            Техническая ошибка не означает красный результат проверки.</p>
+        <p class="table-hint help">На узком экране таблицу можно прокручивать по горизонтали.</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Таблица сдач с горизонтальной прокруткой">
+            <table>
+                <caption class="sr-only">Сдачи выбранного задания</caption>
+                <thead><tr><th scope="col">Студент</th><th scope="col">Время сдачи</th><th scope="col">Обработка</th>
+                    <th scope="col">Результат</th><th scope="col"><span class="sr-only">Действия</span></th></tr></thead>
+                <tbody id="submission-rows"></tbody>
+            </table>
+        </div>
+        <p id="empty-results" class="empty" hidden></p>
+    </section>
+
+    <section id="detail-panel" class="panel results-panel" aria-labelledby="detail-title" hidden>
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Карточка сдачи</p>
+                <h2 id="detail-title" tabindex="-1">Результат проверки</h2>
+            </div>
+            <div class="actions">
+                <button id="refresh-detail" class="button secondary" type="button">Обновить карточку</button>
+                <button id="retry-analysis" class="button primary" type="button" hidden>Повторить анализ</button>
+            </div>
+        </div>
+        <div id="detail-status" class="detail-status"></div>
+        <dl id="detail-metadata" class="metadata-grid"></dl>
+        <p id="report-note" class="help"></p>
+        <div id="checks-panel" class="table-scroll" tabindex="0" role="region" aria-label="Проверки с горизонтальной прокруткой" hidden>
+            <table>
+                <caption>Проверки структуры проекта</caption>
+                <thead><tr><th scope="col">Проверка</th><th scope="col">Статус</th><th scope="col">Пояснение</th></tr></thead>
+                <tbody id="check-rows"></tbody>
+            </table>
+        </div>
+    </section>
+</main>
+<footer>ВышBuild · синхронно: Gateway → Store → Analyze. Обновление данных — по запросу, без фоновых повторов.</footer>
+</body>
+</html>
