@@ -11,6 +11,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-liquibase")
+    implementation("com.squareup.okhttp3:okhttp-jvm:5.5.1")
 
     runtimeOnly("com.h2database:h2")
 
