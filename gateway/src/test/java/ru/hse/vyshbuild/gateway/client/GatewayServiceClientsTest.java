@@ -13,6 +13,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.hse.vyshbuild.contracts.analysis.AnalysisRequest;
 import ru.hse.vyshbuild.contracts.artifact.ArtifactResponse;
@@ -229,6 +230,43 @@ class GatewayServiceClientsTest {
             var badFlag = MAPPER.writeValueAsString(wrong).replace("\"successful\":true", "\"successful\":false");
             server.use(exchange -> TestBusinessServer.respond(exchange, 200, "application/json", badFlag.getBytes(StandardCharsets.UTF_8)));
             assertRemote(() -> client.report(wrong.reportId()), RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, false);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PASSED,FAILED", "FAILED,PASSED", "PASSED,SKIPPED"})
+    @DisplayName("Analyze: противоречивый итог отклоняется во всех вариантах получения отчёта")
+    void rejectsContradictoryReportStatus(BuildStatus status, CheckStatus checkStatus) throws IOException {
+        try (var server = new TestBusinessServer(); var client = analysis(server)) {
+            var request = new AnalysisRequest(UUID.randomUUID(), UUID.randomUUID(), META);
+            var report = new BuildReportResponse(UUID.randomUUID(), request.submissionId(), request.artifactId(), META,
+                    TIME, status, List.of(new CheckResult("ZIP_VALID", checkStatus, "Проверка")));
+            server.use(exchange -> {
+                exchange.getRequestBody().readAllBytes();
+                TestBusinessServer.respond(exchange, exchange.getRequestMethod().equals("POST") ? 201 : 200,
+                        "application/json", MAPPER.writeValueAsBytes(report));
+            });
+
+            assertRemote(() -> client.analyze(request), RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, true);
+            assertRemote(() -> client.report(report.reportId()), RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, false);
+            assertRemote(() -> client.findBySubmission(report.submissionId()),
+                    RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, false);
+            server.use(exchange -> TestBusinessServer.respond(exchange, 200, "application/json",
+                    MAPPER.writeValueAsBytes(List.of(report))));
+            assertRemote(() -> client.reportsByAssignment(META.assignmentId()),
+                    RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, false);
+        }
+    }
+
+    @Test
+    @DisplayName("Analyze: полностью пропущенные проверки допустимы только как FAILED-отчёт")
+    void acceptsFailedReportWithAllChecksSkipped() throws IOException {
+        try (var server = new TestBusinessServer(); var client = analysis(server)) {
+            var report = new BuildReportResponse(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), META,
+                    TIME, BuildStatus.FAILED, List.of(new CheckResult("ZIP_VALID", CheckStatus.SKIPPED, "Пропущена")));
+            server.use(exchange -> TestBusinessServer.respond(exchange, 200, "application/json", MAPPER.writeValueAsBytes(report)));
+
+            assertThat(client.report(report.reportId())).isEqualTo(report);
         }
     }
 

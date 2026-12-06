@@ -115,10 +115,63 @@ class JavaProjectRulesTest {
         assertStatus(new JavaSourcesRule(), project, CheckStatus.FAILED);
     }
 
-    @Test
-    @DisplayName("Java-пакет с именем build внутри src не считается результатом сборки")
-    void preservesPackageNames() {
-        assertAllPassed(view("pom.xml", "src/main/java/example/build/Tool.java"));
+    @ParameterizedTest
+    @ValueSource(strings = {"build", "target", "out"})
+    @DisplayName("Java-пакеты с именами каталогов сборки внутри src сохраняются")
+    void preservesPackageNames(String name) {
+        assertAllPassed(view("pom.xml", "src/main/java/example/" + name + "/Tool.java"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"build", "target", "out"})
+    @DisplayName("Сгенерированный проект не может стать корнем анализа")
+    void ignoresGeneratedRootCandidates(String output) {
+        var project = view(output + "/copy/pom.xml", output + "/copy/src/main/java/Main.java");
+
+        assertThat(project.root()).isEmpty();
+        assertThat(project.candidateCount()).isZero();
+        assertThat(project.files()).isEmpty();
+        assertStatus(new ProjectRootRule(), project, CheckStatus.FAILED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"build", "target", "out"})
+    @DisplayName("Конфигурация сборки во вложенном каталоге результатов не создаёт кандидата")
+    void ignoresNestedGeneratedDescriptors(String output) {
+        var project = view("project/pom.xml", "project/src/main/java/Main.java",
+                "project/" + output + "/copy/build.gradle", "project/" + output + "/copy/src/main/java/Generated.java");
+
+        assertThat(project.root()).contains("project");
+        assertThat(project.candidateCount()).isEqualTo(1);
+        assertThat(project.files()).extracting(ArchiveEntryInfo::path)
+                .containsExactly("pom.xml", "src/main/java/Main.java");
+        assertAllPassed(project);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"build", "target", "out"})
+    @DisplayName("Конфигурация в постороннем каталоге результатов не делает настоящий корень неоднозначным")
+    void ignoresUnrelatedGeneratedDescriptors(String output) {
+        var project = view("project/pom.xml", "project/src/main/java/Main.java",
+                "other/" + output + "/copy/build.gradle.kts", "other/" + output + "/copy/src/main/java/Generated.java");
+
+        assertThat(project.root()).contains("project");
+        assertThat(project.candidateCount()).isEqualTo(1);
+        assertThat(project.javaSources()).extracting(ArchiveEntryInfo::path).containsExactly("src/main/java/Main.java");
+        assertAllPassed(project);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"build", "target", "out"})
+    @DisplayName("Пакеты с именами каталогов сборки сохраняются и в исходниках вложенного модуля")
+    void preservesModulePackageNames(String name) {
+        var source = "library/src/main/java/example/" + name + "/Tool.java";
+        var project = view("project/pom.xml", "project/library/pom.xml", "project/" + source);
+
+        assertThat(project.root()).contains("project");
+        assertThat(project.candidateCount()).isEqualTo(2);
+        assertThat(project.mainSources()).extracting(ArchiveEntryInfo::path).containsExactly(source);
+        assertAllPassed(project);
     }
 
     @ParameterizedTest

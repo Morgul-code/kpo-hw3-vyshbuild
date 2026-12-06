@@ -87,6 +87,24 @@ class JavaBuildAnalyzerIntegrationTest {
         assertThat(directory.resolve("submission")).doesNotExist();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"build", "target", "out"})
+    @DisplayName("ZIP с посторонними результатами сборки сохраняет настоящий корень и одноимённый Java-пакет")
+    void ignoresGeneratedProjectButPreservesSourcePackage(String output) throws IOException {
+        var checks = analyzer.analyze(new ByteArrayInputStream(zip(Map.of(
+                "submission/pom.xml", "<project/>",
+                "submission/src/main/java/example/" + output + "/Tool.java", "package example." + output + "; class Tool {}",
+                "other/" + output + "/copy/build.gradle.kts", "generated build configuration",
+                "other/" + output + "/copy/src/main/java/Generated.java", "generated source"
+        ))));
+
+        var report = reports.create(request(), checks);
+
+        assertThat(checks).hasSize(5).allSatisfy(check -> assertThat(check.status()).isEqualTo(CheckStatus.PASSED));
+        assertThat(report.status()).isEqualTo(BuildStatus.PASSED);
+        assertThat(reports.get(report.reportId()).checks()).containsExactlyElementsOf(checks);
+    }
+
     @Test
     @DisplayName("Непригодная структура даёт FAILED-отчёт с пояснениями, а не техническую ошибку")
     void recordsFailedProject() throws IOException {

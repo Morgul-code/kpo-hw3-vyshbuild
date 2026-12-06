@@ -6,6 +6,7 @@ import ru.hse.vyshbuild.contracts.analysis.AnalysisRequest;
 import ru.hse.vyshbuild.contracts.artifact.ArtifactResponse;
 import ru.hse.vyshbuild.contracts.report.BuildReportResponse;
 import ru.hse.vyshbuild.contracts.report.BuildStatus;
+import ru.hse.vyshbuild.contracts.report.CheckStatus;
 import ru.hse.vyshbuild.contracts.submission.SubmissionMetadata;
 import tools.jackson.databind.JsonNode;
 
@@ -27,8 +28,13 @@ final class ResponseContracts {
             return false;
         }
         var codes = new HashSet<String>();
-        return report.checks().stream().allMatch(check -> check != null && text(check.code(), 128)
-                && codes.add(check.code()) && check.status() != null && text(check.message(), 2000));
+        if (!report.checks().stream().allMatch(check -> check != null && text(check.code(), 128)
+                && codes.add(check.code()) && check.status() != null && text(check.message(), 2000))) {
+            return false;
+        }
+        boolean failed = report.checks().stream().anyMatch(check -> check.status() == CheckStatus.FAILED);
+        boolean passed = report.checks().stream().anyMatch(check -> check.status() == CheckStatus.PASSED);
+        return report.status() == (passed && !failed ? BuildStatus.PASSED : BuildStatus.FAILED);
     }
 
     static void request(AnalysisRequest request) {

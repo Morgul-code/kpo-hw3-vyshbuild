@@ -27,7 +27,7 @@ public final class JavaProjectView {
 
     public static JavaProjectView from(ArchiveSnapshot snapshot) {
         var candidates = snapshot.entries().stream()
-                .filter(entry -> !entry.directory() && !isMetadata(entry.path()))
+                .filter(entry -> !entry.directory() && !isMetadata(entry.path()) && !isGenerated(entry.path()))
                 .toList();
         var roots = candidates.stream()
                 .filter(entry -> isDescriptor(entry.path()))
