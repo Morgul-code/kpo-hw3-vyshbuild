@@ -1,3 +1,5 @@
+import java.io.RandomAccessFile
+
 plugins {
     java
     id("org.springframework.boot")
@@ -17,4 +19,44 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+val postmanFixtures = layout.buildDirectory.dir("postman-fixtures")
+
+val postmanPassedFixture = tasks.register<Zip>("postmanPassedFixture") {
+    from(rootProject.layout.projectDirectory.dir("postman/fixtures/passed"))
+    destinationDirectory.set(postmanFixtures)
+    archiveFileName.set("passed.zip")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+val postmanFailedFixture = tasks.register<Zip>("postmanFailedFixture") {
+    from(rootProject.layout.projectDirectory.dir("postman/fixtures/failed"))
+    destinationDirectory.set(postmanFixtures)
+    archiveFileName.set("failed.zip")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+val preparePostmanFixtures = tasks.register("preparePostmanFixtures") {
+    group = "verification"
+    description = "Prepares deterministic ZIP examples and an oversized file for the Postman collection."
+    dependsOn(postmanPassedFixture, postmanFailedFixture)
+    val corrupt = postmanFixtures.map { it.file("corrupt.zip") }
+    val oversized = postmanFixtures.map { it.file("oversized.zip") }
+    outputs.files(corrupt, oversized)
+    doLast {
+        corrupt.get().asFile.writeText("This is not a ZIP archive.\n", Charsets.UTF_8)
+        RandomAccessFile(oversized.get().asFile, "rw").use {
+            it.setLength(10L * 1024 * 1024 + 1)
+        }
+    }
+}
+
+tasks.test {
+    dependsOn(preparePostmanFixtures)
+    inputs.dir(rootProject.layout.projectDirectory.dir("postman"))
+    systemProperty("postman.directory", rootProject.layout.projectDirectory.dir("postman").asFile.absolutePath)
+    systemProperty("postman.fixtures", postmanFixtures.get().asFile.absolutePath)
 }

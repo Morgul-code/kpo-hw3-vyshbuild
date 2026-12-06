@@ -1,0 +1,381 @@
+{
+  "info": {
+    "_postman_id": "d533b248-f89d-4881-89b7-8728b431333c",
+    "name": "ВышBuild — API и сценарии",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Импортируйте коллекцию и local.postman_environment.json. Запустите три приложения. Из корня репозитория выполните ./gradlew :gateway:preparePostmanFixtures. В Postman укажите корень репозитория как Working directory: пути файлов относительные, архивы находятся в gateway/build/postman-fixtures. Для Newman также используйте корень репозитория как рабочую директорию и тайм-аут запроса 130000 мс. Папки 00–05 запускаются по порядку при работающих сервисах; UUID сохраняются в environment автоматически. Каждая новая загрузка создаёт попытку; retry не загружает файл повторно. Примеры проверяют структуру проекта, не запускают код. Папка 06 выключена по умолчанию (failurePhase=skip); её фазы запускаются вручную после остановки/восстановления нужного сервиса. Сервисы самой коллекцией не останавливаются. Сгенерированный oversized.zip проверяет стандартный лимит 10 MiB."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": { "type": "text/javascript", "exec": [
+        "pm.variables.set('metadataJson', JSON.stringify({studentId: pm.variables.get('studentId'), assignmentId: pm.variables.get('assignmentId')}));"
+      ] }
+    },
+    {
+      "listen": "test",
+      "script": { "type": "text/javascript", "exec": [
+        "const contentType = (pm.response.headers.get('Content-Type') || '').split(';')[0];",
+        "if (contentType !== 'application/octet-stream') {",
+        "  pm.test('Ответ в JSON', function () { pm.expect(contentType).to.eql('application/json'); });",
+        "}",
+        "if (pm.response.code >= 400) {",
+        "  pm.test('Единый ApiError без технических подробностей', function () {",
+        "    const error = pm.response.json();",
+        "    pm.expect(error.status).to.eql(pm.response.code);",
+        "    pm.expect(error.code).to.be.a('string').and.not.empty;",
+        "    pm.expect(error.message).to.be.a('string').and.not.empty;",
+        "    pm.expect(error.path).to.be.a('string');",
+        "    pm.expect(Number.isNaN(Date.parse(error.timestamp))).to.eql(false);",
+        "    pm.expect(error.violations).to.be.an('array');",
+        "    pm.expect(error).not.to.have.property('stackTrace');",
+        "    pm.expect(error).not.to.have.property('exception');",
+        "  });",
+        "}"
+      ] }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 — Состояние приложений",
+      "description": "Каждое приложение имеет собственный health endpoint. Здесь проверяется доступность самих процессов, не сквозной бизнес-сценарий.",
+      "item": [
+        {
+          "name": "Gateway health",
+          "request": { "method": "GET", "header": [{"key":"Accept","value":"application/json"}], "url": "{{gatewayUrl}}/actuator/health" },
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Gateway UP', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('UP'); });"]}}]
+        },
+        {
+          "name": "Store health",
+          "request": { "method": "GET", "header": [{"key":"Accept","value":"application/json"}], "url": "{{storeUrl}}/actuator/health" },
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Store UP', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('UP'); });"]}}]
+        },
+        {
+          "name": "Analyze health",
+          "request": { "method": "GET", "header": [{"key":"Accept","value":"application/json"}], "url": "{{analysisUrl}}/actuator/health" },
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Analyze UP', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('UP'); });"]}}]
+        }
+      ]
+    },
+    {
+      "name": "01 — Сдача через Gateway",
+      "description": "Основной пользовательский путь. Первая загрузка создаёт уникальное задание для этого запуска. Все последующие запросы используют полученные UUID.",
+      "item": [
+        {
+          "name": "Загрузить Java ZIP — 201",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":[
+              "pm.environment.set('assignmentId', 'postman-' + pm.variables.replaceIn('{{$guid}}'));",
+              "['submissionId', 'artifactId', 'reportId', 'redSubmissionId', 'redReportId'].forEach(key => pm.environment.unset(key));",
+              "pm.variables.set('metadataJson', JSON.stringify({studentId: pm.variables.get('studentId'), assignmentId: pm.environment.get('assignmentId')}));"
+            ]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":[
+              "pm.test('Сдача завершена с зелёным отчётом', () => {",
+              "  pm.response.to.have.status(201); const data = pm.response.json();",
+              "  pm.expect(data.submission.status).to.eql('COMPLETED');",
+              "  pm.expect(data.report.status).to.eql('PASSED'); pm.expect(data.report.successful).to.eql(true);",
+              "  pm.expect(data.report.checks.map(check => check.code)).to.eql(['ZIP_VALID','PROJECT_ROOT','BUILD_DESCRIPTOR','JAVA_SOURCES','SOURCE_LAYOUT']);",
+              "  pm.expect(data.report.submissionId).to.eql(data.submission.submissionId);",
+              "  pm.expect(data.report.artifactId).to.eql(data.submission.artifactId);",
+              "  pm.expect(data.report.reportId).to.eql(data.submission.reportId);",
+              "  pm.expect(data.report.metadata).to.eql(data.submission.metadata);",
+              "  pm.expect(data.submission.metadata.assignmentId).to.eql(pm.environment.get('assignmentId'));",
+              "  pm.expect(pm.response.headers.get('Location')).to.eql('/api/submissions/' + data.submission.submissionId);",
+              "  ['submissionId','artifactId','reportId'].forEach(key => {",
+              "    pm.expect(data.submission[key]).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);",
+              "    pm.environment.set(key, data.submission[key]);",
+              "  });",
+              "});"
+            ]}}
+          ],
+          "request": {
+            "method": "POST", "header": [{"key":"Accept","value":"application/json"}],
+            "body": {"mode":"formdata","formdata":[
+              {"key":"metadata","value":"{{metadataJson}}","type":"text","contentType":"application/json"},
+              {"key":"file","type":"file","src":"gateway/build/postman-fixtures/passed.zip","contentType":"application/zip"}
+            ]},
+            "url": "{{gatewayUrl}}/api/submissions",
+            "description": "Content-Type всего multipart-запроса и boundary формирует Postman. metadata — отдельная JSON-часть, не обычное текстовое поле."
+          }
+        },
+        {
+          "name": "Получить состояние сдачи",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{submissionId}}"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Сохранены прежние ссылки', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.status).to.eql('COMPLETED'); ['submissionId','artifactId','reportId'].forEach(key => pm.expect(data[key]).to.eql(pm.environment.get(key))); });"
+          ]}}]
+        },
+        {
+          "name": "Получить отчёт сдачи",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{submissionId}}/report"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Закреплённый отчёт доступен через Gateway', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.reportId).to.eql(pm.environment.get('reportId')); pm.expect(data.submissionId).to.eql(pm.environment.get('submissionId')); pm.expect(data.successful).to.eql(true); });"
+          ]}}]
+        },
+        {
+          "name": "Все сдачи задания",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/assignments/{{assignmentId}}/reports"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Выдача включает исходную попытку', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.assignmentId).to.eql(pm.environment.get('assignmentId')); pm.expect(data.submissions.some(item => item.submission.submissionId === pm.environment.get('submissionId') && item.report.reportId === pm.environment.get('reportId'))).to.eql(true); });"
+          ]}}]
+        },
+        {
+          "name": "Сводка задания",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/assignments/{{assignmentId}}/summary"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Сводка зелёной попытки согласована', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.totalSubmissions).to.eql(1); pm.expect(data.completedSubmissions).to.eql(1); pm.expect(data.successfulBuilds).to.eql(1); pm.expect(data.failedBuilds).to.eql(0); pm.expect(data.erroredSubmissions).to.eql(0); pm.expect(data.pendingSubmissions).to.eql(0); });"
+          ]}}]
+        },
+        {
+          "name": "Повтор завершённой сдачи — без новой загрузки",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{submissionId}}/retry"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Retry вернул те же UUID', () => { pm.response.to.have.status(200); const data = pm.response.json(); ['submissionId','artifactId','reportId'].forEach(key => pm.expect(data.submission[key]).to.eql(pm.environment.get(key))); pm.expect(data.report.reportId).to.eql(pm.environment.get('reportId')); });"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "02 — Отрицательные запросы",
+      "description": "Ошибки входных данных не должны создавать сдачу. Проверка 413 рассчитана на стандартный GATEWAY_MAX_UPLOAD_SIZE=10MB.",
+      "item": [
+        {
+          "name": "Пустой studentId — 400",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{\"studentId\":\" \",\"assignmentId\":\"{{assignmentId}}\"}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/passed.zip","contentType":"application/zip"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Валидация до регистрации', () => { pm.response.to.have.status(400); const error = pm.response.json(); pm.expect(error.code).to.eql('INVALID_REQUEST'); pm.expect(error.submissionId).to.eql(null); pm.expect(error.violations.some(item => item.field.endsWith('studentId'))).to.eql(true); });"
+          ]}}]
+        },
+        {
+          "name": "Нет части file — 400",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Указана отсутствующая часть', () => { pm.response.to.have.status(400); const error = pm.response.json(); pm.expect(error.submissionId).to.eql(null); pm.expect(error.violations.some(item => item.field === 'file')).to.eql(true); });"
+          ]}}]
+        },
+        {
+          "name": "Вместо multipart отправлен JSON — 415",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"},{"key":"Content-Type","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"raw","raw":"{}","options":{"raw":{"language":"json"}}}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Неверный Content-Type отклонён', () => { pm.response.to.have.status(415); pm.expect(pm.response.json().code).to.eql('UNSUPPORTED_MEDIA_TYPE'); pm.expect(pm.response.json().submissionId).to.eql(null); });"
+          ]}}]
+        },
+        {
+          "name": "Файл с расширением txt — 415",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"postman/fixtures/failed/notes.txt","contentType":"text/plain"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Неподдерживаемое расширение отклонено', () => { pm.response.to.have.status(415); pm.expect(pm.response.json().code).to.eql('UNSUPPORTED_FILE_TYPE'); pm.expect(pm.response.json().submissionId).to.eql(null); });"
+          ]}}]
+        },
+        {
+          "name": "Файл больше 10 MiB — 413",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/oversized.zip","contentType":"application/zip"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Лимит проверен до регистрации', () => { pm.response.to.have.status(413); pm.expect(pm.response.json().code).to.eql('PAYLOAD_TOO_LARGE'); pm.expect(pm.response.json().submissionId).to.eql(null); });"
+          ]}}]
+        },
+        {
+          "name": "Неизвестная сдача — 404",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/00000000-0000-0000-0000-000000000000"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Сдача не найдена', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().code).to.eql('NOT_FOUND'); });"]}}]
+        },
+        {
+          "name": "Некорректный UUID — 400",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/not-a-uuid/report"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('UUID проверяется на границе API', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql('INVALID_REQUEST'); });"]}}]
+        },
+        {
+          "name": "Неизвестное задание — пустая выдача",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/assignments/missing-{{$guid}}/reports"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Неизвестное задание не является 404', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().submissions).to.eql([]); });"]}}]
+        }
+      ]
+    },
+    {
+      "name": "03 — Красные отчёты",
+      "description": "Невалидный проект и повреждённый ZIP дают COMPLETED + FAILED. Это не технический ERROR.",
+      "item": [
+        {
+          "name": "ZIP без Java-проекта — красная завершённая сдача",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/failed.zip","contentType":"application/zip"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Красный отчёт не является технической ошибкой', () => { pm.response.to.have.status(201); const data = pm.response.json(); pm.expect(data.submission.status).to.eql('COMPLETED'); pm.expect(data.report.status).to.eql('FAILED'); pm.expect(data.report.successful).to.eql(false); pm.expect(data.report.checks[0].status).to.eql('PASSED'); pm.environment.set('redSubmissionId', data.submission.submissionId); pm.environment.set('redReportId', data.report.reportId); });"
+          ]}}]
+        },
+        {
+          "name": "Повреждённый ZIP — провал ZIP_VALID",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/corrupt.zip","contentType":"application/zip"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('ZIP_VALID failed, зависимые проверки пропущены', () => { pm.response.to.have.status(201); const data = pm.response.json(); pm.expect(data.submission.status).to.eql('COMPLETED'); pm.expect(data.report.successful).to.eql(false); pm.expect(data.report.checks[0].code).to.eql('ZIP_VALID'); pm.expect(data.report.checks[0].status).to.eql('FAILED'); pm.expect(data.report.checks.slice(1).every(check => check.status === 'SKIPPED')).to.eql(true); });"
+          ]}}]
+        },
+        {
+          "name": "Получить красный отчёт",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{redSubmissionId}}/report"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Красный отчёт сохранён', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().reportId).to.eql(pm.environment.get('redReportId')); pm.expect(pm.response.json().successful).to.eql(false); });"]}}]
+        },
+        {
+          "name": "Итоговая сводка всех попыток",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/assignments/{{assignmentId}}/summary"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Одна зелёная и две красные попытки, без технических ошибок', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.totalSubmissions).to.eql(3); pm.expect(data.completedSubmissions).to.eql(3); pm.expect(data.successfulBuilds).to.eql(1); pm.expect(data.failedBuilds).to.eql(2); pm.expect(data.erroredSubmissions).to.eql(0); pm.expect(data.pendingSubmissions).to.eql(0); pm.expect(data.totalSubmissions).to.eql(data.pendingSubmissions + data.completedSubmissions + data.erroredSubmissions); pm.expect(data.completedSubmissions).to.eql(data.successfulBuilds + data.failedBuilds); });"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "04 — Store: внутренний API",
+      "description": "Диагностика, не пользовательская точка входа. Прямая загрузка создаёт самостоятельный артефакт без сдачи Gateway.",
+      "item": [
+        {
+          "name": "Store: сохранить файл",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{storeUrl}}/internal/artifacts","body":{"mode":"formdata","formdata":[
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/passed.zip","contentType":"application/zip"}
+          ]}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Артефакт сохранён отдельно от сдачи', () => { pm.response.to.have.status(201); const data = pm.response.json(); pm.expect(data.originalFilename).to.eql('passed.zip'); pm.expect(data.contentType).to.eql('application/zip'); pm.expect(data.size).to.be.above(0); pm.environment.set('storeArtifactId', data.artifactId); pm.environment.set('storeArtifactSize', data.size); pm.expect(pm.response.headers.get('Location')).to.eql('/internal/artifacts/' + data.artifactId); });"
+          ]}}]
+        },
+        {
+          "name": "Store: метаданные",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{storeUrl}}/internal/artifacts/{{storeArtifactId}}"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Метаданные сохранены', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().artifactId).to.eql(pm.environment.get('storeArtifactId')); pm.expect(pm.response.json().size).to.eql(Number(pm.environment.get('storeArtifactSize'))); });"]}}]
+        },
+        {
+          "name": "Store: скачать байты",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/octet-stream"}],"url":"{{storeUrl}}/internal/artifacts/{{storeArtifactId}}/content"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":[
+            "pm.test('Бинарный ответ для скачивания', () => { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('Content-Type')).to.eql('application/octet-stream'); pm.expect(Number(pm.response.headers.get('Content-Length'))).to.eql(Number(pm.environment.get('storeArtifactSize'))); pm.expect(pm.response.headers.get('Content-Disposition')).to.include('attachment'); pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff'); });"
+          ]}}]
+        }
+      ]
+    },
+    {
+      "name": "05 — Analyze: внутренний API",
+      "description": "Чтение отчётов и идемпотентность Analyze. Используется уже созданная через Gateway сдача, поэтому прямой POST возвращает 200, не создавая новый отчёт.",
+      "item": [
+        {
+          "name": "Analyze: отчёт по reportId",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{analysisUrl}}/internal/reports/{{reportId}}"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Тот же отчёт в Analyze', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().reportId).to.eql(pm.environment.get('reportId')); pm.expect(pm.response.json().artifactId).to.eql(pm.environment.get('artifactId')); });"]}}]
+        },
+        {
+          "name": "Analyze: отчёт по submissionId",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{analysisUrl}}/internal/submissions/{{submissionId}}/report"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Lookup вернул исходный отчёт', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().reportId).to.eql(pm.environment.get('reportId')); });"]}}]
+        },
+        {
+          "name": "Analyze: отчёты задания",
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{analysisUrl}}/internal/assignments/{{assignmentId}}/reports"},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('В Analyze три отчёта задания', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data).to.have.lengthOf(3); pm.expect(data.every(report => report.metadata.assignmentId === pm.environment.get('assignmentId'))).to.eql(true); });"]}}]
+        },
+        {
+          "name": "Analyze: повторить тот же запрос — 200",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"},{"key":"Content-Type","value":"application/json"}],"url":"{{analysisUrl}}/internal/analyses","body":{"mode":"raw","raw":"{\"submissionId\":\"{{submissionId}}\",\"artifactId\":\"{{artifactId}}\",\"metadata\":{{metadataJson}}}","options":{"raw":{"language":"json"}}}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Повтор не создал новый отчёт', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().reportId).to.eql(pm.environment.get('reportId')); });"]}}]
+        },
+        {
+          "name": "Analyze: другой артефакт той же сдачи — 409",
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"},{"key":"Content-Type","value":"application/json"}],"url":"{{analysisUrl}}/internal/analyses","body":{"mode":"raw","raw":"{\"submissionId\":\"{{submissionId}}\",\"artifactId\":\"{{storeArtifactId}}\",\"metadata\":{{metadataJson}}}","options":{"raw":{"language":"json"}}}},
+          "event": [{"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Нельзя подменить артефакт существующего отчёта', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().code).to.eql('CONFLICT'); });"]}}]
+        }
+      ]
+    },
+    {
+      "name": "06 — Отказы и восстановление (вручную)",
+      "description": "По умолчанию все запросы этой папки пропущены. Фаза analyze-offline: остановите Analyze, установите failurePhase=analyze-offline и запустите папку. Фаза recover: запустите Analyze, установите failurePhase=recover и повторите папку — должны сохраниться UUID сдачи и артефакта. Фаза store-offline: при работающем Analyze остановите Store, установите failurePhase=store-offline и запустите папку — загрузка даст 503, повтор без известного артефакта даст 409. Между фазами сохраняйте environment; после проверки верните failurePhase=skip. Никаких автоматических повторов загрузки и остановок процессов в скриптах нет.",
+      "item": [
+        {
+          "name": "Analyze остановлен: сдача — 503 с submissionId",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":[
+              "if (pm.variables.get('failurePhase') !== 'analyze-offline') { pm.execution.skipRequest(); } else {",
+              "  ['failureSubmissionId','failureArtifactId'].forEach(key => pm.environment.unset(key));",
+              "  pm.environment.set('failureAssignmentId', 'failure-' + pm.variables.replaceIn('{{$guid}}'));",
+              "  pm.variables.set('metadataJson', JSON.stringify({studentId: pm.variables.get('studentId'), assignmentId: pm.environment.get('failureAssignmentId')}));",
+              "}"
+            ]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":[
+              "pm.test('Недоступность Analyze не теряет сдачу', () => { pm.response.to.have.status(503); const error = pm.response.json(); pm.expect(error.code).to.eql('DEPENDENCY_UNAVAILABLE'); pm.expect(error.submissionId).to.be.a('string').and.not.empty; pm.environment.set('failureSubmissionId', error.submissionId); });"
+            ]}}
+          ],
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/passed.zip","contentType":"application/zip"}
+          ]}}
+        },
+        {
+          "name": "Analyze остановлен: прочитать частичную сдачу",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":["if (pm.variables.get('failurePhase') !== 'analyze-offline') pm.execution.skipRequest();"]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":[
+              "pm.test('ERROR сохранил артефакт', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.status).to.eql('ERROR'); pm.expect(data.artifactId).to.be.a('string').and.not.empty; pm.expect(data.reportId).to.eql(null); pm.environment.set('failureArtifactId', data.artifactId); });"
+            ]}}
+          ],
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{failureSubmissionId}}"}
+        },
+        {
+          "name": "Analyze восстановлен: явный retry — 200",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":["if (pm.variables.get('failurePhase') !== 'recover') pm.execution.skipRequest();"]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":[
+              "pm.test('Восстановлены прежняя сдача и артефакт', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.submission.submissionId).to.eql(pm.environment.get('failureSubmissionId')); pm.expect(data.submission.artifactId).to.eql(pm.environment.get('failureArtifactId')); pm.expect(data.submission.status).to.eql('COMPLETED'); pm.expect(data.report.successful).to.eql(true); });"
+            ]}}
+          ],
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{failureSubmissionId}}/retry"}
+        },
+        {
+          "name": "Store остановлен: сдача — 503",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":[
+              "if (pm.variables.get('failurePhase') !== 'store-offline') { pm.execution.skipRequest(); } else {",
+              "  ['failureSubmissionId','failureArtifactId'].forEach(key => pm.environment.unset(key));",
+              "  pm.variables.set('metadataJson', JSON.stringify({studentId: pm.variables.get('studentId'), assignmentId: 'store-offline-' + pm.variables.replaceIn('{{$guid}}')}));",
+              "}"
+            ]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":[
+              "pm.test('Недоступность Store даёт submissionId', () => { pm.response.to.have.status(503); const error = pm.response.json(); pm.expect(error.code).to.eql('DEPENDENCY_UNAVAILABLE'); pm.expect(error.submissionId).to.be.a('string').and.not.empty; pm.environment.set('failureSubmissionId', error.submissionId); });"
+            ]}}
+          ],
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions","body":{"mode":"formdata","formdata":[
+            {"key":"metadata","type":"text","value":"{{metadataJson}}","contentType":"application/json"},
+            {"key":"file","type":"file","src":"gateway/build/postman-fixtures/passed.zip","contentType":"application/zip"}
+          ]}}
+        },
+        {
+          "name": "Store остановлен: артефакт неизвестен",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":["if (pm.variables.get('failurePhase') !== 'store-offline') pm.execution.skipRequest();"]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Без артефакта нет безопасного повтора', () => { pm.response.to.have.status(200); const data = pm.response.json(); pm.expect(data.status).to.eql('ERROR'); pm.expect(data.artifactId).to.eql(null); pm.expect(data.reportId).to.eql(null); });"]}}
+          ],
+          "request": {"method":"GET","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{failureSubmissionId}}"}
+        },
+        {
+          "name": "Store остановлен: retry отклонён — 409",
+          "event": [
+            {"listen":"prerequest","script":{"type":"text/javascript","exec":["if (pm.variables.get('failurePhase') !== 'store-offline') pm.execution.skipRequest();"]}},
+            {"listen":"test","script":{"type":"text/javascript","exec":["pm.test('Gateway не загружает файл повторно вслепую', () => { pm.response.to.have.status(409); const error = pm.response.json(); pm.expect(error.code).to.eql('CONFLICT'); pm.expect(error.submissionId).to.eql(pm.environment.get('failureSubmissionId')); });"]}}
+          ],
+          "request": {"method":"POST","header":[{"key":"Accept","value":"application/json"}],"url":"{{gatewayUrl}}/api/submissions/{{failureSubmissionId}}/retry"}
+        }
+      ]
+    }
+  ]
+}
