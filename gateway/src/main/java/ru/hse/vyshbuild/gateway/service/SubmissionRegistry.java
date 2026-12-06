@@ -69,6 +69,18 @@ public class SubmissionRegistry {
         return toResponse(submission);
     }
 
+    public SubmissionResponse resumeAnalysis(UUID submissionId) {
+        var submission = find(submissionId);
+        submission.resumeAnalysis();
+        return toResponse(submission);
+    }
+
+    public SubmissionResponse reconcileReport(UUID submissionId, UUID reportId) {
+        var submission = find(submissionId);
+        submission.reconcileReport(reportId);
+        return toResponse(submission);
+    }
+
     private SubmissionEntity find(UUID submissionId) {
         return repository.findById(submissionId).orElseThrow(() -> new SubmissionNotFoundException(submissionId));
     }

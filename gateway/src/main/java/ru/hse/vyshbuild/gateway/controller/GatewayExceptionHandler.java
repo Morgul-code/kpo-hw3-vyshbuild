@@ -24,6 +24,7 @@ import ru.hse.vyshbuild.contracts.error.ApiError;
 import ru.hse.vyshbuild.contracts.error.ErrorCode;
 import ru.hse.vyshbuild.contracts.error.FieldViolation;
 import ru.hse.vyshbuild.gateway.service.InvalidSubmissionException;
+import ru.hse.vyshbuild.gateway.service.SubmissionConflictException;
 import ru.hse.vyshbuild.gateway.service.SubmissionNotFoundException;
 import ru.hse.vyshbuild.gateway.service.SubmissionProcessingException;
 
@@ -44,6 +45,16 @@ public class GatewayExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(InvalidSubmissionException.class)
     public ResponseEntity<Object> invalidSubmission(InvalidSubmissionException exception, HttpServletRequest request) {
         return error(exception.getCode(), request.getRequestURI(), null, exception.getViolations(), HttpHeaders.EMPTY);
+    }
+
+    @ExceptionHandler(SubmissionConflictException.class)
+    public ResponseEntity<Object> retryConflict(SubmissionConflictException exception, HttpServletRequest request) {
+        var detail = switch (exception.getReason()) {
+            case IN_PROGRESS -> "Сдача уже обрабатывается; дождитесь завершения текущего запроса";
+            case ARTIFACT_UNKNOWN -> "UUID сохранённого артефакта неизвестен; требуется новая сдача с файлом";
+        };
+        return error(ErrorCode.CONFLICT, request.getRequestURI(), exception.getSubmissionId(),
+                List.of(new FieldViolation("submissionId", detail)), HttpHeaders.EMPTY);
     }
 
     @ExceptionHandler(SubmissionProcessingException.class)
@@ -106,6 +117,7 @@ public class GatewayExceptionHandler extends ResponseEntityExceptionHandler {
             case NOT_FOUND -> "Сдача или запрошенный ресурс не найден";
             case METHOD_NOT_ALLOWED -> "HTTP-метод не поддерживается для этого ресурса";
             case NOT_ACCEPTABLE -> "Запрошенный формат ответа не поддерживается";
+            case CONFLICT -> "Нельзя безопасно повторить обработку сдачи";
             case PAYLOAD_TOO_LARGE -> "Размер файла или запроса превышает допустимый лимит";
             case UNSUPPORTED_MEDIA_TYPE -> "Ожидается multipart/form-data с JSON-частью metadata и частью file";
             case UNSUPPORTED_FILE_TYPE -> "Поддерживаются только ZIP-архивы с расширением .zip";
@@ -117,6 +129,9 @@ public class GatewayExceptionHandler extends ResponseEntityExceptionHandler {
         };
         var headers = new HttpHeaders();
         headers.putAll(originalHeaders);
+        if (code == ErrorCode.SERVICE_BUSY) {
+            headers.set(HttpHeaders.RETRY_AFTER, "1");
+        }
         headers.setContentType(MediaType.APPLICATION_JSON);
         return new ResponseEntity<>(
                 new ApiError(code, message, clock.instant(), path, submissionId, violations),

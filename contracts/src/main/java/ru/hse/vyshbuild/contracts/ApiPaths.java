@@ -3,6 +3,7 @@ package ru.hse.vyshbuild.contracts;
 public final class ApiPaths {
     public static final String SUBMISSIONS = "/api/submissions";
     public static final String SUBMISSION = SUBMISSIONS + "/{submissionId}";
+    public static final String SUBMISSION_RETRY = SUBMISSION + "/retry";
     public static final String SUBMISSION_REPORT = SUBMISSION + "/report";
     public static final String ASSIGNMENT_REPORTS = "/api/assignments/{assignmentId}/reports";
     public static final String ASSIGNMENT_SUMMARY = "/api/assignments/{assignmentId}/summary";

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,11 +43,15 @@ import ru.hse.vyshbuild.gateway.client.RemoteService;
 import ru.hse.vyshbuild.gateway.client.RemoteServiceException;
 import ru.hse.vyshbuild.gateway.client.StoreClient;
 import ru.hse.vyshbuild.gateway.repository.SubmissionRepository;
+import ru.hse.vyshbuild.gateway.service.SubmissionRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -68,6 +73,8 @@ class SubmissionApiTest {
     private JsonMapper mapper;
     @Autowired
     private SubmissionRepository repository;
+    @Autowired
+    private SubmissionRegistry registry;
     @MockitoBean
     private StoreClient store;
     @MockitoBean
@@ -315,6 +322,127 @@ class SubmissionApiTest {
         part(body, "file", filename, "application/zip", bytes);
         finish(body);
         return multipart(body.toByteArray());
+    }
+
+    @Test
+    @DisplayName("HTTP: retry без файла завершает прежнюю сдачу с прежним артефактом")
+    void retriesStoredArtifactWithoutUploadingAgain() throws Exception {
+        var submission = failedWithArtifact();
+        when(analysis.findBySubmission(submission.submissionId())).thenReturn(Optional.empty());
+
+        var response = retry(submission.submissionId());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        var result = mapper.readValue(response.body(), SubmissionResult.class);
+        assertThat(result.submission().submissionId()).isEqualTo(submission.submissionId());
+        assertThat(result.submission().artifactId()).isEqualTo(submission.artifactId());
+        assertThat(result.submission().status()).isEqualTo(SubmissionStatus.COMPLETED);
+        assertThat(result.report().submissionId()).isEqualTo(submission.submissionId());
+        assertThat(repository.count()).isEqualTo(1);
+        verifyNoInteractions(store);
+        verify(analysis, times(1)).analyze(any());
+    }
+
+    @Test
+    @DisplayName("HTTP: готовый отчёт восстанавливается без Store и нового POST анализа")
+    void attachesPreviouslySavedReport() throws Exception {
+        var submission = failedWithArtifact();
+        var report = new BuildReportResponse(UUID.randomUUID(), submission.submissionId(), submission.artifactId(),
+                submission.metadata(), Instant.now(), BuildStatus.FAILED,
+                List.of(new CheckResult("ZIP_VALID", CheckStatus.FAILED, "ZIP")));
+        when(analysis.findBySubmission(submission.submissionId())).thenReturn(Optional.of(report));
+
+        var response = retry(submission.submissionId());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        var result = mapper.readValue(response.body(), SubmissionResult.class);
+        assertThat(result.submission().status()).isEqualTo(SubmissionStatus.COMPLETED);
+        assertThat(result.report()).isEqualTo(report);
+        verify(analysis, never()).analyze(any());
+        verifyNoInteractions(store);
+    }
+
+    @Test
+    void repeatedRetryReturnsSameCompletedResult() throws Exception {
+        var original = mapper.readValue(upload(METADATA, "work.zip", new byte[]{1}).body(), SubmissionResult.class);
+        when(analysis.report(original.report().reportId())).thenReturn(original.report());
+
+        var first = retry(original.submission().submissionId());
+        var second = retry(original.submission().submissionId());
+
+        assertThat(first.statusCode()).isEqualTo(200);
+        assertThat(second.statusCode()).isEqualTo(200);
+        assertThat(mapper.readValue(first.body(), SubmissionResult.class).report()).isEqualTo(original.report());
+        assertThat(mapper.readValue(first.body(), SubmissionResult.class))
+                .isEqualTo(mapper.readValue(second.body(), SubmissionResult.class));
+        assertThat(repository.count()).isEqualTo(1);
+        verify(store, times(1)).upload(any());
+        verify(analysis, times(1)).analyze(any());
+        verify(analysis, never()).findBySubmission(any());
+    }
+
+    @Test
+    void refusesUnsafeRetryWithUsefulConflictDetails() throws Exception {
+        var received = registry.register(METADATA);
+        registry.fail(received.submissionId());
+
+        var error = assertError(retry(received.submissionId()), ErrorCode.CONFLICT);
+
+        assertThat(error.submissionId()).isEqualTo(received.submissionId());
+        assertThat(error.violations()).anySatisfy(violation ->
+                assertThat(violation.message()).contains("требуется новая сдача с файлом"));
+        assertThat(registry.get(received.submissionId()).status()).isEqualTo(SubmissionStatus.ERROR);
+        verifyNoInteractions(store, analysis);
+    }
+
+    @Test
+    void returnsLookupErrorsForRetry() throws Exception {
+        assertError(retry(UUID.randomUUID()), ErrorCode.NOT_FOUND);
+        assertError(send(request(ApiPaths.SUBMISSIONS + "/bad-id/retry")
+                .POST(HttpRequest.BodyPublishers.noBody()).build()), ErrorCode.INVALID_REQUEST);
+        assertNothingSubmitted();
+    }
+
+    @Test
+    void returnsRetryAfterOnBusyAnalysis() throws Exception {
+        var submission = failedWithArtifact();
+        when(analysis.findBySubmission(submission.submissionId())).thenReturn(Optional.empty());
+        doThrow(new RemoteServiceException(RemoteService.ANALYSIS, ErrorCode.SERVICE_BUSY, false, null))
+                .when(analysis).analyze(any());
+
+        var response = retry(submission.submissionId());
+        var error = assertError(response, ErrorCode.SERVICE_BUSY);
+
+        assertThat(error.submissionId()).isEqualTo(submission.submissionId());
+        assertThat(response.headers().firstValue("Retry-After")).contains("1");
+        assertThat(registry.get(submission.submissionId()).status()).isEqualTo(SubmissionStatus.ERROR);
+        verify(analysis, times(1)).findBySubmission(any());
+        verifyNoInteractions(store);
+    }
+
+    @Test
+    void doesNotAnalyzeIfLookupResponseIsInvalid() throws Exception {
+        var submission = failedWithArtifact();
+        when(analysis.findBySubmission(submission.submissionId())).thenThrow(
+                new RemoteServiceException(RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, false, null));
+
+        var error = assertError(retry(submission.submissionId()), ErrorCode.DEPENDENCY_BAD_RESPONSE);
+
+        assertThat(error.submissionId()).isEqualTo(submission.submissionId());
+        verify(analysis, never()).analyze(any());
+        verifyNoInteractions(store);
+    }
+
+    private SubmissionResponse failedWithArtifact() {
+        var received = registry.register(METADATA);
+        registry.markStored(received.submissionId(), UUID.randomUUID());
+        registry.startAnalysis(received.submissionId());
+        return registry.fail(received.submissionId());
+    }
+
+    private HttpResponse<byte[]> retry(UUID submissionId) throws Exception {
+        return send(request(ApiPaths.SUBMISSIONS + "/" + submissionId + "/retry")
+                .POST(HttpRequest.BodyPublishers.noBody()).build());
     }
 
     private void part(ByteArrayOutputStream body, String name, String filename, String type, byte[] bytes) throws Exception {

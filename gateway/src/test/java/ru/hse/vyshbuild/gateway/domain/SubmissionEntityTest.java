@@ -166,4 +166,56 @@ class SubmissionEntityTest {
         }
         return submission;
     }
+
+    @ParameterizedTest
+    @EnumSource(value = SubmissionStatus.class, names = {"STORED", "ANALYZING", "ERROR"})
+    void resumesOnlyKnownArtifact(SubmissionStatus status) {
+        var submission = recoverable(status);
+        submission.resumeAnalysis();
+        assertThat(submission.getStatus()).isEqualTo(SubmissionStatus.ANALYZING);
+        assertThat(submission.getArtifactId()).isEqualTo(ARTIFACT_ID);
+        assertThat(submission.getReportId()).isNull();
+        assertThat(submission.getSubmittedAt()).isEqualTo(TIME);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SubmissionStatus.class, names = {"STORED", "ANALYZING", "ERROR"})
+    void reconcilesReportWithoutReplacingArtifact(SubmissionStatus status) {
+        var submission = recoverable(status);
+        submission.reconcileReport(REPORT_ID);
+        submission.reconcileReport(REPORT_ID);
+        assertThat(submission.getStatus()).isEqualTo(SubmissionStatus.COMPLETED);
+        assertThat(submission.getArtifactId()).isEqualTo(ARTIFACT_ID);
+        assertThat(submission.getReportId()).isEqualTo(REPORT_ID);
+        assertThatThrownBy(() -> submission.reconcileReport(UUID.randomUUID()))
+                .isInstanceOf(SubmissionStateException.class);
+        assertThat(submission.getReportId()).isEqualTo(REPORT_ID);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SubmissionStatus.class, names = {"RECEIVED", "ERROR", "COMPLETED"})
+    void rejectsUnsafeResume(SubmissionStatus status) {
+        var submission = at(status);
+        assertThatThrownBy(submission::resumeAnalysis).isInstanceOf(SubmissionStateException.class);
+        assertThat(submission.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    void refusesToReconcileWithoutArtifactOrReport() {
+        var received = at(SubmissionStatus.RECEIVED);
+        assertThatThrownBy(() -> received.reconcileReport(REPORT_ID)).isInstanceOf(SubmissionStateException.class);
+        var error = at(SubmissionStatus.ERROR);
+        assertThatThrownBy(() -> error.reconcileReport(REPORT_ID)).isInstanceOf(SubmissionStateException.class);
+        var stored = at(SubmissionStatus.STORED);
+        assertThatNullPointerException().isThrownBy(() -> stored.reconcileReport(null));
+        assertThat(stored.getStatus()).isEqualTo(SubmissionStatus.STORED);
+    }
+
+    private static SubmissionEntity recoverable(SubmissionStatus status) {
+        var submission = at(status == SubmissionStatus.ERROR ? SubmissionStatus.ANALYZING : status);
+        if (status == SubmissionStatus.ERROR) {
+            submission.fail();
+        }
+        return submission;
+    }
 }

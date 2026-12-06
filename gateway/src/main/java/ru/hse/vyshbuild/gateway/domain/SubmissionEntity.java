@@ -80,6 +80,30 @@ public class SubmissionEntity {
         status = SubmissionStatus.ERROR;
     }
 
+    public void resumeAnalysis() {
+        requireRecoverable();
+        status = SubmissionStatus.ANALYZING;
+    }
+
+    public void reconcileReport(UUID reportId) {
+        Objects.requireNonNull(reportId, "reportId");
+        if (status == SubmissionStatus.COMPLETED) {
+            if (!reportId.equals(this.reportId)) {
+                throw new SubmissionStateException("Completed report cannot be replaced");
+            }
+            return;
+        }
+        requireRecoverable();
+        this.reportId = reportId;
+        status = SubmissionStatus.COMPLETED;
+    }
+
+    private void requireRecoverable() {
+        if (artifactId == null || status == SubmissionStatus.RECEIVED || status == SubmissionStatus.COMPLETED) {
+            throw new SubmissionStateException("Only an unfinished submission with a known artifact can be recovered");
+        }
+    }
+
     public UUID getId() {
         return id;
     }

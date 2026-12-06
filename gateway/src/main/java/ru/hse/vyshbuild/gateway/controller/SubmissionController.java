@@ -51,4 +51,9 @@ public class SubmissionController {
     public SubmissionResponse get(@PathVariable UUID submissionId) {
         return registry.get(submissionId);
     }
+
+    @PostMapping(path = ApiPaths.SUBMISSION_RETRY, produces = MediaType.APPLICATION_JSON_VALUE)
+    public SubmissionResult retry(@PathVariable UUID submissionId) {
+        return service.retry(submissionId);
+    }
 }
