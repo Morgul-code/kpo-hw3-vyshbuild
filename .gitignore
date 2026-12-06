@@ -24,6 +24,7 @@ Thumbs.db
 /data/
 /gateway/data/
 /file-storing-service/data/
+/file-analysis-service/data/
 /storage/
 /logs/
 /reports/
