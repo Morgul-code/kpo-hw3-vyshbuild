@@ -5,7 +5,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hse.vyshbuild.contracts.analysis.AnalysisRequest;
-import ru.hse.vyshbuild.contracts.error.ErrorCode;
 import ru.hse.vyshbuild.contracts.report.BuildReportResponse;
 import ru.hse.vyshbuild.contracts.submission.SubmissionMetadata;
 import ru.hse.vyshbuild.contracts.submission.SubmissionResponse;
@@ -16,6 +15,8 @@ import ru.hse.vyshbuild.gateway.client.ArtifactUpload;
 import ru.hse.vyshbuild.gateway.client.RemoteService;
 import ru.hse.vyshbuild.gateway.client.RemoteServiceException;
 import ru.hse.vyshbuild.gateway.client.StoreClient;
+
+import static ru.hse.vyshbuild.gateway.service.SubmissionReportContracts.matching;
 
 @Service
 public class SubmissionService {
@@ -66,9 +67,6 @@ public class SubmissionService {
             if (submission.status() == SubmissionStatus.COMPLETED) {
                 try {
                     var report = matching(analysis.report(submission.reportId()), submission);
-                    if (!submission.reportId().equals(report.reportId())) {
-                        throw badReport();
-                    }
                     return new SubmissionResult(submission, report);
                 } catch (RuntimeException exception) {
                     // Сбой чтения отчёта не отменяет уже завершённую сдачу.
@@ -114,18 +112,6 @@ public class SubmissionService {
     private SubmissionResult reconcile(SubmissionResponse submission, BuildReportResponse report) {
         matching(report, submission);
         return new SubmissionResult(registry.reconcileReport(submission.submissionId(), report.reportId()), report);
-    }
-
-    private BuildReportResponse matching(BuildReportResponse report, SubmissionResponse submission) {
-        if (report == null || report.reportId() == null || !submission.submissionId().equals(report.submissionId())
-                || !submission.artifactId().equals(report.artifactId()) || !submission.metadata().equals(report.metadata())) {
-            throw badReport();
-        }
-        return report;
-    }
-
-    private RemoteServiceException badReport() {
-        return new RemoteServiceException(RemoteService.ANALYSIS, ErrorCode.DEPENDENCY_BAD_RESPONSE, false, null);
     }
 
     private SubmissionProcessingException recordFailure(UUID id, RuntimeException exception) {

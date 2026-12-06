@@ -5,7 +5,8 @@ import java.util.UUID;
 public class SubmissionConflictException extends RuntimeException {
     public enum Reason {
         IN_PROGRESS,
-        ARTIFACT_UNKNOWN
+        ARTIFACT_UNKNOWN,
+        REPORT_NOT_READY
     }
 
     private final UUID submissionId;

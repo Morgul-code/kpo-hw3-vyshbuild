@@ -35,9 +35,7 @@ public class SubmissionValidator {
             }
             var assignment = metadata.assignmentId();
             // Идентификатор впоследствии используется в URL получения отчётов по заданию.
-            if (assignment != null && (assignment.equals(".") || assignment.equals("..")
-                    || assignment.indexOf('/') >= 0 || assignment.indexOf('\\') >= 0 || assignment.indexOf(';') >= 0
-                    || assignment.codePoints().anyMatch(Character::isISOControl))) {
+            if (assignment != null && unsafeAssignment(assignment)) {
                 violations.add(new FieldViolation("assignmentId", "Идентификатор должен быть безопасным сегментом URL"));
             }
         }
@@ -56,5 +54,18 @@ public class SubmissionValidator {
                     List.of(new FieldViolation("file", "Поддерживаются только ZIP-архивы с расширением .zip")));
         }
         // Содержимое, в том числе пустой или повреждённый ZIP, проверяет только Analyze.
+    }
+
+    public void validateAssignment(String assignmentId) {
+        if (assignmentId == null || assignmentId.isBlank() || assignmentId.length() > 128 || unsafeAssignment(assignmentId)) {
+            throw new InvalidSubmissionException(ErrorCode.INVALID_REQUEST,
+                    List.of(new FieldViolation("assignmentId", "Ожидается безопасный идентификатор длиной от 1 до 128 символов")));
+        }
+    }
+
+    private boolean unsafeAssignment(String assignment) {
+        return assignment.equals(".") || assignment.equals("..")
+                || assignment.indexOf('/') >= 0 || assignment.indexOf('\\') >= 0 || assignment.indexOf(';') >= 0
+                || assignment.codePoints().anyMatch(Character::isISOControl);
     }
 }

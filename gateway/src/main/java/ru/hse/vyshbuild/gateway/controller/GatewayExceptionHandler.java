@@ -24,6 +24,7 @@ import ru.hse.vyshbuild.contracts.error.ApiError;
 import ru.hse.vyshbuild.contracts.error.ErrorCode;
 import ru.hse.vyshbuild.contracts.error.FieldViolation;
 import ru.hse.vyshbuild.gateway.service.InvalidSubmissionException;
+import ru.hse.vyshbuild.gateway.service.ReportQueryException;
 import ru.hse.vyshbuild.gateway.service.SubmissionConflictException;
 import ru.hse.vyshbuild.gateway.service.SubmissionNotFoundException;
 import ru.hse.vyshbuild.gateway.service.SubmissionProcessingException;
@@ -52,6 +53,7 @@ public class GatewayExceptionHandler extends ResponseEntityExceptionHandler {
         var detail = switch (exception.getReason()) {
             case IN_PROGRESS -> "Сдача уже обрабатывается; дождитесь завершения текущего запроса";
             case ARTIFACT_UNKNOWN -> "UUID сохранённого артефакта неизвестен; требуется новая сдача с файлом";
+            case REPORT_NOT_READY -> "Сдача ещё не завершена; проверьте её состояние и при необходимости вызовите retry";
         };
         return error(ErrorCode.CONFLICT, request.getRequestURI(), exception.getSubmissionId(),
                 List.of(new FieldViolation("submissionId", detail)), HttpHeaders.EMPTY);
@@ -60,6 +62,12 @@ public class GatewayExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(SubmissionProcessingException.class)
     public ResponseEntity<Object> processingFailure(SubmissionProcessingException exception, HttpServletRequest request) {
         log.warn("Submission {} processing failed: {}", exception.getSubmissionId(), exception.getCode(), exception);
+        return error(exception.getCode(), request.getRequestURI(), exception.getSubmissionId(), List.of(), HttpHeaders.EMPTY);
+    }
+
+    @ExceptionHandler(ReportQueryException.class)
+    public ResponseEntity<Object> reportFailure(ReportQueryException exception, HttpServletRequest request) {
+        log.warn("Report query failed: {}", exception.getCode(), exception);
         return error(exception.getCode(), request.getRequestURI(), exception.getSubmissionId(), List.of(), HttpHeaders.EMPTY);
     }
 
@@ -117,7 +125,7 @@ public class GatewayExceptionHandler extends ResponseEntityExceptionHandler {
             case NOT_FOUND -> "Сдача или запрошенный ресурс не найден";
             case METHOD_NOT_ALLOWED -> "HTTP-метод не поддерживается для этого ресурса";
             case NOT_ACCEPTABLE -> "Запрошенный формат ответа не поддерживается";
-            case CONFLICT -> "Нельзя безопасно повторить обработку сдачи";
+            case CONFLICT -> "Операция недоступна в текущем состоянии сдачи";
             case PAYLOAD_TOO_LARGE -> "Размер файла или запроса превышает допустимый лимит";
             case UNSUPPORTED_MEDIA_TYPE -> "Ожидается multipart/form-data с JSON-частью metadata и частью file";
             case UNSUPPORTED_FILE_TYPE -> "Поддерживаются только ZIP-архивы с расширением .zip";
